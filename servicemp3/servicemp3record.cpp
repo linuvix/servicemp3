@@ -15,6 +15,34 @@
 
 DEFINE_REF(eServiceMP3Record);
 
+/* A restarted source starts its byte segment at zero. Keep the filesink
+ * writing at the current file position so a reconnect appends instead of
+ * overwriting the beginning of the recording. */
+static GstPadProbeReturn appendSegmentProbe(GstPad *pad, GstPadProbeInfo *info, gpointer)
+{
+	GstEvent *event = GST_PAD_PROBE_INFO_EVENT(info);
+	if (!event || GST_EVENT_TYPE(event) != GST_EVENT_SEGMENT)
+		return GST_PAD_PROBE_OK;
+
+	const GstSegment *segment = NULL;
+	gint64 written = 0;
+	gst_event_parse_segment(event, &segment);
+	if (!segment || segment->format != GST_FORMAT_BYTES ||
+		!gst_pad_query_position(pad, GST_FORMAT_BYTES, &written) ||
+		written <= 0 || segment->start == (guint64)written)
+		return GST_PAD_PROBE_OK;
+
+	eDebug("[eServiceMP3Record] new source, continuing at byte %lld of the file", (long long)written);
+	GstSegment appended;
+	gst_segment_init(&appended, GST_FORMAT_BYTES);
+	appended.start = appended.time = appended.position = (guint64)written;
+	GstEvent *replacement = gst_event_new_segment(&appended);
+	gst_event_set_seqnum(replacement, gst_event_get_seqnum(event));
+	gst_event_unref(event);
+	GST_PAD_PROBE_INFO_DATA(info) = replacement;
+	return GST_PAD_PROBE_OK;
+}
+
 eServiceMP3Record::eServiceMP3Record(const eServiceReference &ref):
 	m_ref(ref),
 	m_pump(eApp, 1)
@@ -173,6 +201,13 @@ int eServiceMP3Record::doPrepare()
 		if (m_recording_pipeline && m_source && sink)
 		{
 			gst_bin_add_many(GST_BIN(m_recording_pipeline), m_source, sink, NULL);
+
+			GstPad *sink_pad = gst_element_get_static_pad(sink, "sink");
+			if (sink_pad)
+			{
+				gst_pad_add_probe(sink_pad, GST_PAD_PROBE_TYPE_EVENT_DOWNSTREAM, appendSegmentProbe, NULL, NULL);
+				gst_object_unref(sink_pad);
+			}
 
 			GstBus *bus = gst_pipeline_get_bus(GST_PIPELINE(m_recording_pipeline));
 			gst_bus_set_sync_handler(bus, gstBusSyncHandler, this, NULL);
