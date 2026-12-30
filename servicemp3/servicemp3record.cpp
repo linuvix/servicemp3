@@ -290,7 +290,7 @@ int eServiceMP3Record::doPrepare()
 		}
 
 		// Restrict uridecodebin to the supported compressed media caps.
-		GstCaps *caps = gst_caps_from_string("video/mpegts;video/x-flv;video/x-matroska;video/quicktime;video/x-msvideo;video/x-ms-asf;video/x-h264;video/x-h265;video/mpeg;audio/mpeg;audio/x-flac;audio/x-ac3;audio/x-dts;audio/x-opus;audio/x-ac4");
+		GstCaps *caps = gst_caps_from_string("video/mpegts;video/x-flv;video/x-matroska;video/quicktime;video/x-msvideo;video/x-ms-asf;video/x-h264,stream-format=(string)byte-stream;video/x-h265,stream-format=(string)byte-stream;video/x-av1,stream-format=(string)obu-stream;video/x-vp9;video/mpeg,parsed=(boolean)true,mpegversion=(int){1,2,4},systemstream=(boolean)false;audio/mpeg,mpegversion=(int)1,parsed=(boolean)true;audio/mpeg,mpegversion=(int){2,4},framed=(boolean)true,stream-format=(string){adts,raw};audio/x-flac;audio/x-ac3,framed=(boolean)true;audio/x-dts,framed=(boolean)true;audio/x-opus;audio/x-ac4,stream-format=(string)syncframe;subpicture/x-dvb");
 		if (!caps)
 		{
 			gst_object_unref(m_source);
