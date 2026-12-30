@@ -39,21 +39,34 @@ static std::string nextRecordingFilename(const std::string &filename)
 	const std::string extension = filename.substr(base.length());
 	const size_t underscore = base.find_last_of('_');
 
-	// Only treat a three-digit suffix as a segment number. This avoids
-	// interpreting ordinary names such as "concert_2026" as a segment.
-	if (underscore != std::string::npos && base.length() - underscore == 4)
+	// Treat a suffix of at least three digits as a segment number.
+	// Increment it as text to support _1000 and larger without integer overflow,
+	// while leaving ordinary names such as "concert_2026" unambiguous.
+	if (underscore != std::string::npos && base.length() - underscore >= 4)
 	{
-		const std::string digits = base.substr(underscore + 1);
-		if (digits[0] >= '0' && digits[0] <= '9' &&
-			digits[1] >= '0' && digits[1] <= '9' &&
-			digits[2] >= '0' && digits[2] <= '9')
+		std::string digits = base.substr(underscore + 1);
+		bool numbered = true;
+		for (std::string::const_iterator it = digits.begin(); it != digits.end(); ++it)
 		{
-			unsigned int number = (digits[0] - '0') * 100 +
-				(digits[1] - '0') * 10 + (digits[2] - '0') + 1;
-			std::string next = std::to_string(number);
-			while (next.length() < 3)
-				next = "0" + next;
-			return base.substr(0, underscore + 1) + next + extension;
+			if (*it < '0' || *it > '9')
+			{
+				numbered = false;
+				break;
+			}
+		}
+		if (numbered)
+		{
+			for (std::string::reverse_iterator it = digits.rbegin(); it != digits.rend(); ++it)
+			{
+				if (*it != '9')
+				{
+					++(*it);
+					return base.substr(0, underscore + 1) + digits + extension;
+				}
+				*it = '0';
+			}
+			digits.insert(digits.begin(), '1');
+			return base.substr(0, underscore + 1) + digits + extension;
 		}
 	}
 	return base + "_001" + extension;
