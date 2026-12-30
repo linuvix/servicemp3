@@ -226,7 +226,7 @@ RESULT eMP3ServiceOfflineOperations::getListOfFilenames(std::list<std::string> &
 	res.push_back(m_ref.path + ".cuts");
 
 	const size_t slash = m_ref.path.find_last_of('/');
-	const std::string directory = slash == std::string::npos ? "." : m_ref.path.substr(0, slash);
+	const std::string directory = slash == std::string::npos ? "." : (slash == 0 ? "/" : m_ref.path.substr(0, slash));
 	const std::string leaf = slash == std::string::npos ? m_ref.path : m_ref.path.substr(slash + 1);
 	const size_t dot = leaf.find_last_of('.');
 	const std::string base = dot == std::string::npos ? leaf : leaf.substr(0, dot);
