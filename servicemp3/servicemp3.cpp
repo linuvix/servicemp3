@@ -23,6 +23,8 @@
 #include <gst/tag/tag.h>
 #include <gst/pbutils/missing-plugins.h>
 #include <sys/stat.h>
+#include <dirent.h>
+#include <cctype>
 
 #define HTTP_TIMEOUT 60
 
@@ -222,12 +224,60 @@ RESULT eMP3ServiceOfflineOperations::getListOfFilenames(std::list<std::string> &
 	res.push_back(m_ref.path);
 	res.push_back(m_ref.path + ".meta");
 	res.push_back(m_ref.path + ".cuts");
-	std::string filename = m_ref.path;
-	size_t pos;
-	if ((pos = filename.rfind('.')) != std::string::npos)
+
+	const size_t slash = m_ref.path.find_last_of('/');
+	const std::string directory = slash == std::string::npos ? "." : m_ref.path.substr(0, slash);
+	const std::string leaf = slash == std::string::npos ? m_ref.path : m_ref.path.substr(slash + 1);
+	const size_t dot = leaf.find_last_of('.');
+	const std::string base = dot == std::string::npos ? leaf : leaf.substr(0, dot);
+	const std::string extension = dot == std::string::npos ? "" : leaf.substr(dot);
+
+	// The EIT filename is based on the recording name, not on its extension.
+	res.push_back((slash == std::string::npos ? "" : m_ref.path.substr(0, slash + 1)) + base + ".eit");
+
+	// EOS reconnects can split one logical recording into numbered files.
+	// Include every matching segment and its sidecars in the delete operation.
+	DIR *dir = opendir(directory.c_str());
+	if (dir)
 	{
-		filename.erase(pos + 1);
-		res.push_back(filename + ".eit");
+		const std::string segmentPrefix = base + "_";
+		struct dirent *entry;
+		while ((entry = readdir(dir)) != NULL)
+		{
+			const std::string candidate(entry->d_name);
+			if (candidate.compare(0, segmentPrefix.length(), segmentPrefix) != 0)
+				continue;
+
+			if (candidate.length() < segmentPrefix.length() + extension.length())
+				continue;
+			if (!extension.empty() && candidate.compare(candidate.length() - extension.length(), extension.length(), extension) != 0)
+				continue;
+
+			const size_t numberEnd = candidate.length() - extension.length();
+			const std::string number = candidate.substr(segmentPrefix.length(), numberEnd - segmentPrefix.length());
+			if (number.length() < 3)
+				continue;
+
+			bool numbered = true;
+			for (std::string::const_iterator it = number.begin(); it != number.end(); ++it)
+			{
+				if (!std::isdigit(static_cast<unsigned char>(*it)))
+				{
+					numbered = false;
+					break;
+				}
+			}
+			if (!numbered)
+				continue;
+
+			const std::string segmentPath = (slash == std::string::npos ? "" : m_ref.path.substr(0, slash + 1)) + candidate;
+			const std::string segmentBase = segmentPath.substr(0, segmentPath.length() - extension.length());
+			res.push_back(segmentPath);
+			res.push_back(segmentPath + ".meta");
+			res.push_back(segmentPath + ".cuts");
+			res.push_back(segmentBase + ".eit");
+		}
+		closedir(dir);
 	}
 	return 0;
 }
