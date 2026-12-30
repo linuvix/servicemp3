@@ -35,6 +35,8 @@ private:
 	int m_state;
 	int m_error;
 	std::string m_filename;
+	std::string m_original_filename;
+	unsigned long long m_segment_number;
 	eServiceReference m_ref;
 	ePtr<eConnection> m_con_record_event;
 	std::string m_useragent;
