@@ -396,6 +396,9 @@ void eServiceMP3Record::restartRecordingFromEos()
 		eDebug("[eMP3ServiceRecordMod] removing .metaeit from current filename=%s", m_filename.c_str());
 		m_filename = m_filename.replace(m_filename.find(".metaeit"),8,"");
 	}
+	// Keep the original segment base in sync with the filename cleanup above.
+	if (m_original_filename.find(".metaeit") != std::string::npos)
+		m_original_filename = m_original_filename.replace(m_original_filename.find(".metaeit"),8,"");
 
 	const std::string oldFilename = m_filename;
 	if (m_original_filename.empty())
