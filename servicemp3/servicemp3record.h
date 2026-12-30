@@ -45,6 +45,7 @@ private:
 	int doPrepare();
 	void gstPoll(ePtr<GstMessageContainer> const &);
 	void sourceTimeout();
+	void releaseRecordingPipeline();
 	void restartRecordingFromEos();
 	void gstBusCall(GstMessage *msg);
 	void handleMessage(GstMessage *msg);
