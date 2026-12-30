@@ -766,9 +766,16 @@ void eServiceMP3Record::handlePadAdded(GstElement *element, GstPad *pad, gpointe
 gboolean eServiceMP3Record::handleAutoPlugCont(GstElement *bin, GstPad *pad, GstCaps *caps, gpointer user_data)
 {
 	gchar *caps_string = gst_caps_to_string(caps);
-	eDebug("[eMP3ServiceRecord] handleAutoPlugCont found caps %s", caps_string ? caps_string : "unknown");
+	GstCaps *target_caps = NULL;
+	g_object_get(G_OBJECT(bin), "caps", &target_caps, NULL);
+	gboolean continue_autoplug = !target_caps || !gst_caps_can_intersect(target_caps, caps);
+	eDebug("[eMP3ServiceRecord] handleAutoPlugCont caps %s: %s",
+		caps_string ? caps_string : "unknown",
+		continue_autoplug ? "continue autoplugging" : "expose compressed/container stream");
+	if (target_caps)
+		gst_caps_unref(target_caps);
 	g_free(caps_string);
-	return true;
+	return continue_autoplug;
 }
 
 RESULT eServiceMP3Record::frontendInfo(ePtr<iFrontendInformation> &ptr)
