@@ -516,14 +516,13 @@ void eServiceMP3Record::handleUridecNotifySource(GObject *object, GParamSpec *un
 				if (!strcmp(sourcename, "souphttpsrc"))
 				{
 					g_object_set(G_OBJECT(source), "timeout", HTTP_TIMEOUT, NULL);
-					g_object_set(G_OBJECT(source), "retries", 20, NULL);
+					if (g_object_class_find_property(G_OBJECT_GET_CLASS(source), "retries"))
+						g_object_set(G_OBJECT(source), "retries", 20, NULL);
 				}
 			}
 		}
-		if (g_object_class_find_property(G_OBJECT_GET_CLASS(source), "ssl-strict") != 0)
-		{
-			g_object_set(G_OBJECT(source), "ssl-strict", FALSE, NULL);
-		}
+		// Leave TLS certificate validation enabled. Disabling ssl-strict
+		// makes HTTPS recordings vulnerable to interception.
 		if (g_object_class_find_property(G_OBJECT_GET_CLASS(source), "user-agent") != 0 && !_this->m_useragent.empty())
 		{
 			g_object_set(G_OBJECT(source), "user-agent", _this->m_useragent.c_str(), NULL);
