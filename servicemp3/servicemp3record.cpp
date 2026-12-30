@@ -13,6 +13,26 @@
 
 #define HTTP_TIMEOUT 120
 
+static std::string recordingBaseName(const std::string &filename)
+{
+	size_t slash = filename.find_last_of('/');
+	size_t dot = filename.find_last_of('.');
+	if (dot == std::string::npos || (slash != std::string::npos && dot < slash))
+		return filename;
+	return filename.substr(0, dot);
+}
+
+static void copyRecordingSidecar(const std::string &source, const std::string &destination)
+{
+	std::ifstream src(source.c_str(), std::ios::binary);
+	if (!src)
+		return;
+
+	std::ofstream dst(destination.c_str(), std::ios::binary);
+	if (dst)
+		dst << src.rdbuf();
+}
+
 DEFINE_REF(eServiceMP3Record);
 
 /* A restarted source starts its byte segment at zero. Keep the filesink
@@ -106,9 +126,9 @@ RESULT eServiceMP3Record::prepare(const char *filename, time_t begTime, time_t e
 			ret = meta.updateMeta(m_filename.c_str()) ? -255 : 0;
 			if (!ret)
 			{
-				std::string fname = m_filename;
-				fname.erase(fname.length()-6, 6);
-				fname += "eit";
+				// EIT sidecars use the recording basename, regardless of extension.
+				std::string fname = recordingBaseName(m_filename);
+				fname += ".eit";
 				eEPGCache::getInstance()->saveEventToFile(fname.c_str(), m_ref, eit_event_id, begTime, endTime);
 			}
 			m_state = statePrepared;
@@ -283,29 +303,20 @@ void eServiceMP3Record::restartRecordingFromEos()
 		m_filename = m_filename.replace(m_filename.find(".metaeit"),8,"");
 	}
 
-	std::string oldFilename = m_filename;
+	const std::string oldFilename = m_filename;
+	const std::string oldBaseName = recordingBaseName(oldFilename);
+	const std::string extension = oldFilename.substr(oldBaseName.length());
+	m_filename = oldBaseName + "_001" + extension;
 	eDebug("[eMP3ServiceRecordMod] current filename=%s", oldFilename.c_str());
-	m_filename = m_filename.replace(m_filename.find(".stream"),7,"_001.stream");
 	eDebug("[eMP3ServiceRecordMod] new filename=%s", m_filename.c_str());
 
 	m_state = stateIdle;
 	start(false);
 
-	//copy eit
-	std::string cureit = oldFilename.replace(oldFilename.find(".stream"),7,".streameit");
-	std::string neweit = m_filename.replace(m_filename.find(".stream"),7,".streameit");
-	std::ifstream srceit(cureit.c_str(), std::ios::binary);
-	std::ofstream dsteit(neweit.c_str(), std::ios::binary);
-	dsteit << srceit.rdbuf();
-	eDebug("[eMP3ServiceRecordMod] copied eit");
-
-	//copy meta
-	std::string curmeta = oldFilename.replace(oldFilename.find(".stream"),7,".stream.meta");
-	std::string newmeta = m_filename.replace(m_filename.find(".stream"),7,".stream.meta");
-	std::ifstream srcmeta(curmeta.c_str(), std::ios::binary);
-	std::ofstream dstmeta(newmeta.c_str(), std::ios::binary);
-	dstmeta << srcmeta.rdbuf();
-	eDebug("[eMP3ServiceRecordMod] copied meta");
+	// Keep the EIT and metadata sidecars alongside the new recording segment.
+	const std::string newBaseName = recordingBaseName(m_filename);
+	copyRecordingSidecar(oldBaseName + ".eit", newBaseName + ".eit");
+	copyRecordingSidecar(oldFilename + ".meta", m_filename + ".meta");
 
 	eDebug("[eMP3ServiceRecordMod] ~restartRecordingFromEos");
 }
