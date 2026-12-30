@@ -33,6 +33,32 @@ static void copyRecordingSidecar(const std::string &source, const std::string &d
 		dst << src.rdbuf();
 }
 
+static std::string nextRecordingFilename(const std::string &filename)
+{
+	const std::string base = recordingBaseName(filename);
+	const std::string extension = filename.substr(base.length());
+	const size_t underscore = base.find_last_of('_');
+
+	// Only treat a three-digit suffix as a segment number. This avoids
+	// interpreting ordinary names such as "concert_2026" as a segment.
+	if (underscore != std::string::npos && base.length() - underscore == 4)
+	{
+		const std::string digits = base.substr(underscore + 1);
+		if (digits[0] >= '0' && digits[0] <= '9' &&
+			digits[1] >= '0' && digits[1] <= '9' &&
+			digits[2] >= '0' && digits[2] <= '9')
+		{
+			unsigned int number = (digits[0] - '0') * 100 +
+				(digits[1] - '0') * 10 + (digits[2] - '0') + 1;
+			std::string next = std::to_string(number);
+			while (next.length() < 3)
+				next = "0" + next;
+			return base.substr(0, underscore + 1) + next + extension;
+		}
+	}
+	return base + "_001" + extension;
+}
+
 DEFINE_REF(eServiceMP3Record);
 
 /* A restarted source starts its byte segment at zero. Keep the filesink
@@ -305,18 +331,36 @@ void eServiceMP3Record::restartRecordingFromEos()
 
 	const std::string oldFilename = m_filename;
 	const std::string oldBaseName = recordingBaseName(oldFilename);
-	const std::string extension = oldFilename.substr(oldBaseName.length());
-	m_filename = oldBaseName + "_001" + extension;
+	const std::string newFilename = nextRecordingFilename(oldFilename);
+	const std::string newBaseName = recordingBaseName(newFilename);
+
+	// EOS leaves the old pipeline allocated. Tear it down before doPrepare()
+	// creates the next segment, otherwise every reconnect leaks a pipeline.
+	if (m_recording_pipeline)
+	{
+		GstBus *bus = gst_pipeline_get_bus(GST_PIPELINE(m_recording_pipeline));
+		if (bus)
+		{
+			gst_bus_set_sync_handler(bus, NULL, NULL, NULL);
+			gst_object_unref(bus);
+		}
+		gst_element_set_state(m_recording_pipeline, GST_STATE_NULL);
+		gst_object_unref(GST_OBJECT(m_recording_pipeline));
+		m_recording_pipeline = 0;
+		m_source = 0;
+	}
+
+	m_filename = newFilename;
 	eDebug("[eMP3ServiceRecordMod] current filename=%s", oldFilename.c_str());
 	eDebug("[eMP3ServiceRecordMod] new filename=%s", m_filename.c_str());
 
-	m_state = stateIdle;
-	start(false);
-
-	// Keep the EIT and metadata sidecars alongside the new recording segment.
-	const std::string newBaseName = recordingBaseName(m_filename);
+	// Copy sidecars before starting the next segment so Enigma2 can find
+	// the metadata as soon as the new recording file appears.
 	copyRecordingSidecar(oldBaseName + ".eit", newBaseName + ".eit");
 	copyRecordingSidecar(oldFilename + ".meta", m_filename + ".meta");
+
+	m_state = stateIdle;
+	start(false);
 
 	eDebug("[eMP3ServiceRecordMod] ~restartRecordingFromEos");
 }
