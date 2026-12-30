@@ -275,26 +275,18 @@ int eServiceMP3Record::doPrepare()
 		g_object_set(sink, "location", m_filename.c_str(), NULL);
 
 		g_free(uri);
-		{
-			gst_bin_add_many(GST_BIN(m_recording_pipeline), m_source, sink, NULL);
+		gst_bin_add_many(GST_BIN(m_recording_pipeline), m_source, sink, NULL);
 
-			GstPad *sink_pad = gst_element_get_static_pad(sink, "sink");
-			if (sink_pad)
-			{
-				gst_pad_add_probe(sink_pad, GST_PAD_PROBE_TYPE_EVENT_DOWNSTREAM, appendSegmentProbe, NULL, NULL);
-				gst_object_unref(sink_pad);
-			}
-
-			GstBus *bus = gst_pipeline_get_bus(GST_PIPELINE(m_recording_pipeline));
-			gst_bus_set_sync_handler(bus, gstBusSyncHandler, this, NULL);
-			gst_object_unref(bus);
-		}
-		else
+		GstPad *sink_pad = gst_element_get_static_pad(sink, "sink");
+		if (sink_pad)
 		{
-			m_recording_pipeline = 0;
-			eDebug("[eServiceMP3Record] doPrepare Sorry, cannot record: Failed to create GStreamer pipeline!");
-			return -1;
+			gst_pad_add_probe(sink_pad, GST_PAD_PROBE_TYPE_EVENT_DOWNSTREAM, appendSegmentProbe, NULL, NULL);
+			gst_object_unref(sink_pad);
 		}
+
+		GstBus *bus = gst_pipeline_get_bus(GST_PIPELINE(m_recording_pipeline));
+		gst_bus_set_sync_handler(bus, gstBusSyncHandler, this, NULL);
+		gst_object_unref(bus);
 	}
 	return 0;
 }
@@ -368,19 +360,7 @@ void eServiceMP3Record::restartRecordingFromEos()
 
 	// EOS leaves the old pipeline allocated. Tear it down before doPrepare()
 	// creates the next segment, otherwise every reconnect leaks a pipeline.
-	if (m_recording_pipeline)
-	{
-		GstBus *bus = gst_pipeline_get_bus(GST_PIPELINE(m_recording_pipeline));
-		if (bus)
-		{
-			gst_bus_set_sync_handler(bus, NULL, NULL, NULL);
-			gst_object_unref(bus);
-		}
-		gst_element_set_state(m_recording_pipeline, GST_STATE_NULL);
-		gst_object_unref(GST_OBJECT(m_recording_pipeline));
-		m_recording_pipeline = 0;
-		m_source = 0;
-	}
+	releaseRecordingPipeline();
 
 	m_filename = newFilename;
 	eDebug("[eMP3ServiceRecordMod] current filename=%s", oldFilename.c_str());
