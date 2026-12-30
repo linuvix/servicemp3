@@ -33,43 +33,13 @@ static void copyRecordingSidecar(const std::string &source, const std::string &d
 		dst << src.rdbuf();
 }
 
-static std::string nextRecordingFilename(const std::string &filename)
+static std::string recordingSegmentFilename(const std::string &originalFilename, unsigned long long segmentNumber)
 {
-	const std::string base = recordingBaseName(filename);
-	const std::string extension = filename.substr(base.length());
-	const size_t underscore = base.find_last_of('_');
-
-	// Treat a suffix of at least three digits as a segment number.
-	// Increment it as text to support _1000 and larger without integer overflow,
-	// while leaving ordinary names such as "concert_2026" unambiguous.
-	if (underscore != std::string::npos && base.length() - underscore >= 4)
-	{
-		std::string digits = base.substr(underscore + 1);
-		bool numbered = true;
-		for (std::string::const_iterator it = digits.begin(); it != digits.end(); ++it)
-		{
-			if (*it < '0' || *it > '9')
-			{
-				numbered = false;
-				break;
-			}
-		}
-		if (numbered)
-		{
-			for (std::string::reverse_iterator it = digits.rbegin(); it != digits.rend(); ++it)
-			{
-				if (*it != '9')
-				{
-					++(*it);
-					return base.substr(0, underscore + 1) + digits + extension;
-				}
-				*it = '0';
-			}
-			digits.insert(digits.begin(), '1');
-			return base.substr(0, underscore + 1) + digits + extension;
-		}
-	}
-	return base + "_001" + extension;
+	const std::string base = recordingBaseName(originalFilename);
+	const std::string extension = originalFilename.substr(base.length());
+	gchar suffix[32];
+	g_snprintf(suffix, sizeof(suffix), "_%03llu", segmentNumber);
+	return base + suffix + extension;
 }
 
 DEFINE_REF(eServiceMP3Record);
@@ -111,6 +81,7 @@ eServiceMP3Record::eServiceMP3Record(const eServiceReference &ref):
 	m_simulate = false;
 	m_recording_pipeline = 0;
 	m_source = 0;
+	m_segment_number = 0;
 	m_mux = 0;
 	m_sink = 0;
 	m_recording_mode = modeUnset;
@@ -132,6 +103,8 @@ RESULT eServiceMP3Record::prepare(const char *filename, time_t begTime, time_t e
 {
 	eDebug("[eMP3ServiceRecord] prepare filename %s", filename);
 	m_filename = filename;
+	m_original_filename = m_filename;
+	m_segment_number = 0;
 
 	if (m_state == stateIdle)
 	{
@@ -425,8 +398,11 @@ void eServiceMP3Record::restartRecordingFromEos()
 	}
 
 	const std::string oldFilename = m_filename;
+	if (m_original_filename.empty())
+		m_original_filename = oldFilename;
 	const std::string oldBaseName = recordingBaseName(oldFilename);
-	const std::string newFilename = nextRecordingFilename(oldFilename);
+	++m_segment_number;
+	const std::string newFilename = recordingSegmentFilename(m_original_filename, m_segment_number);
 	const std::string newBaseName = recordingBaseName(newFilename);
 
 	// EOS leaves the old pipeline allocated. Tear it down before doPrepare()
@@ -459,6 +435,15 @@ void eServiceMP3Record::gstBusCall(GstMessage *msg)
 	if (!GST_IS_OBJECT(source))
 		return;
 	sourceName = gst_object_get_name(source);
+
+	// A message may already be queued when an EOS reconnect tears down its
+	// pipeline. Ignore it unless it belongs to the currently active pipeline.
+	GstObject *pipeline = m_recording_pipeline ? GST_OBJECT(m_recording_pipeline) : NULL;
+	if (!pipeline || (source != pipeline && !gst_object_has_as_ancestor(source, pipeline)))
+	{
+		g_free(sourceName);
+		return;
+	}
 	switch (GST_MESSAGE_TYPE (msg))
 	{
 		case GST_MESSAGE_EOS:
@@ -541,11 +526,12 @@ void eServiceMP3Record::gstBusCall(GstMessage *msg)
 			gchar *debug = NULL;
 			GError *err = NULL;
 			gst_message_parse_error(msg, &err, &debug);
-			eWarning("[eServiceMP3Record] GStreamer recording error from %s: %s%s%s",
+			eWarning("[eServiceMP3Record] GStreamer recording error from %s: %s%s%s%s",
 				sourceName ? sourceName : "unknown",
 				err ? err->message : "unknown error",
 				debug ? " (debug: " : "",
-				debug ? debug : "");
+				debug ? debug : "",
+				debug ? ")" : "");
 			if (debug)
 				g_free(debug);
 			if (err)
