@@ -27,6 +27,10 @@ private:
 	enum { stateIdle, statePrepared, stateRecording };
 	GstElement* m_recording_pipeline;
 	GstElement* m_source;
+	GstElement* m_mux;
+	GstElement* m_sink;
+	enum { modeUnset, modeDirect, modeMux };
+	int m_recording_mode;
 	bool m_simulate;
 	int m_state;
 	int m_error;
