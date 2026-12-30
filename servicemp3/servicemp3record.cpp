@@ -784,7 +784,7 @@ gboolean eServiceMP3Record::handleAutoPlugCont(GstElement *bin, GstPad *pad, Gst
 	gchar *caps_string = gst_caps_to_string(caps);
 	GstCaps *target_caps = NULL;
 	g_object_get(G_OBJECT(bin), "caps", &target_caps, NULL);
-	gboolean continue_autoplug = !target_caps || !gst_caps_can_intersect(target_caps, caps);
+	gboolean continue_autoplug = gst_caps_is_any(caps) || !target_caps || !gst_caps_can_intersect(target_caps, caps);
 	eDebug("[eMP3ServiceRecord] handleAutoPlugCont caps %s: %s",
 		caps_string ? caps_string : "unknown",
 		continue_autoplug ? "continue autoplugging" : "expose compressed/container stream");
