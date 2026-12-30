@@ -289,23 +289,34 @@ int eServiceMP3Record::doPrepare()
 			return -1;
 		}
 
-		// Restrict uridecodebin to supported compressed/container caps.
-		// HLS can also carry fragmented MP4 segments. Do not stop at the
-		// QuickTime container for playlists: expose their elementary tracks
-		// so they can be remultiplexed into the requested .ts recording.
-		std::string supportedCaps = "video/mpegts;video/x-flv;video/x-matroska;video/quicktime;video/x-msvideo;video/x-ms-asf;video/x-h264,stream-format=(string)byte-stream;video/x-h265,stream-format=(string)byte-stream;video/x-av1,stream-format=(string)obu-stream;video/x-vp9;video/mpeg,parsed=(boolean)true,mpegversion=(int){1,2,4},systemstream=(boolean)false;audio/mpeg,mpegversion=(int)1,parsed=(boolean)true;audio/mpeg,mpegversion=(int){2,4},framed=(boolean)true,stream-format=(string){adts,raw};audio/x-flac;audio/x-ac3,framed=(boolean)true;audio/x-dts,framed=(boolean)true;audio/x-opus;audio/x-ac4,stream-format=(string)syncframe;subpicture/x-dvb";
-		std::string playlistPath = stream_uri;
-		size_t queryPos = playlistPath.find('?');
-		if (queryPos != std::string::npos)
-			playlistPath.erase(queryPos);
-		bool isHlsPlaylist = playlistPath.size() >= 5 &&
-			g_ascii_strcasecmp(playlistPath.substr(playlistPath.size() - 5).c_str(), ".m3u8") == 0;
-		if (isHlsPlaylist)
-		{
-			size_t quicktimeCaps = supportedCaps.find("video/quicktime;");
-			if (quicktimeCaps != std::string::npos)
-				supportedCaps.erase(quicktimeCaps, std::string("video/quicktime;").length());
-		}
+		// Only already-multiplexed MPEG-TS is written directly to the .ts file.
+		// For every other input, keep autoplugging through container demuxers
+		// (Matroska, QuickTime/MP4, AVI, FLV, ASF, etc.) and expose elementary
+		// streams which this device's mpegtsmux advertises on its sink pads.
+		// In particular, do not offer FLAC or AC4 here: the DM920's installed
+		// mpegtsmux 1.28.10 does not advertise audio/x-flac or audio/x-ac4.
+		// FFmpeg codec support is independent of GStreamer's muxer pad caps.
+		std::string supportedCaps =
+			"video/mpegts;"
+			"video/mpeg,parsed=(boolean)true,mpegversion=(int){1,2,4},systemstream=(boolean)false;"
+			"video/x-dirac;"
+			"image/x-jpc,alignment=(string)frame;"
+			"video/x-av1,stream-format=(string)obu-stream,alignment=(string)frame;"
+			"video/x-h264,stream-format=(string)byte-stream,alignment=(string){au,nal};"
+			"video/x-h265,stream-format=(string)byte-stream,alignment=(string){au,nal};"
+			"video/x-h266,stream-format=(string)byte-stream,alignment=(string){au,nal};"
+			"video/x-vp9;"
+			"audio/mpeg,mpegversion=(int)1,parsed=(boolean)true;"
+			"audio/mpeg,mpegversion=(int){2,4},framed=(boolean)true,stream-format=(string){adts,raw};"
+			"audio/x-lpcm,width=(int){16,20,24},rate=(int){48000,96000},channels=(int)[1,8];"
+			"audio/x-ac3,framed=(boolean)true;"
+			"audio/x-dts,framed=(boolean)true;"
+			"audio/x-opus;"
+			"subpicture/x-dvb;"
+			"application/x-teletext;"
+			"meta/x-klv,parsed=(boolean)true;"
+			"meta/x-id3,parsed=(boolean)true;"
+			"meta/x-st-2038,alignment=(string)line";
 		GstCaps *caps = gst_caps_from_string(supportedCaps.c_str());
 		if (!caps)
 		{
@@ -698,10 +709,9 @@ static bool isDirectRecordingCaps(const GstCaps *caps)
 	{
 		const GstStructure *structure = gst_caps_get_structure(caps, i);
 		const gchar *name = gst_structure_get_name(structure);
-		if (!strcmp(name, "video/mpegts") || !strcmp(name, "video/x-flv") ||
-			!strcmp(name, "video/x-matroska") || !strcmp(name, "video/quicktime") ||
-			!strcmp(name, "video/x-msvideo") || !strcmp(name, "video/x-ms-asf") ||
-			!strcmp(name, "audio/x-flac"))
+		// Only MPEG-TS is already a complete transport stream suitable for
+		// direct byte-for-byte recording. Other containers must be demuxed.
+		if (!strcmp(name, "video/mpegts"))
 			return true;
 	}
 	return false;
