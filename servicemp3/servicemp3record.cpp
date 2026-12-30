@@ -111,6 +111,9 @@ eServiceMP3Record::eServiceMP3Record(const eServiceReference &ref):
 	m_simulate = false;
 	m_recording_pipeline = 0;
 	m_source = 0;
+	m_mux = 0;
+	m_sink = 0;
+	m_recording_mode = modeUnset;
 	m_useragent = "Enigma2 Mediaplayer";
 	m_extra_headers = "";
 
@@ -204,6 +207,9 @@ void eServiceMP3Record::releaseRecordingPipeline()
 	if (!m_recording_pipeline)
 	{
 		m_source = 0;
+		m_mux = 0;
+		m_sink = 0;
+		m_recording_mode = modeUnset;
 		return;
 	}
 
@@ -218,6 +224,9 @@ void eServiceMP3Record::releaseRecordingPipeline()
 	gst_object_unref(GST_OBJECT(m_recording_pipeline));
 	m_recording_pipeline = 0;
 	m_source = 0;
+	m_mux = 0;
+	m_sink = 0;
+	m_recording_mode = modeUnset;
 }
 
 int eServiceMP3Record::doPrepare()
@@ -255,31 +264,43 @@ int eServiceMP3Record::doPrepare()
 
 		m_recording_pipeline = gst_pipeline_new("recording-pipeline");
 		m_source = gst_element_factory_make("uridecodebin", "uridec");
-		GstElement *sink = gst_element_factory_make("filesink", "fsink");
+		m_sink = gst_element_factory_make("filesink", "fsink");
+		// The muxer is optional for already-multiplexed containers, but is
+		// required when uridecodebin exposes separate audio/video streams.
+		m_mux = gst_element_factory_make("mpegtsmux", "tsmux");
+		m_recording_mode = modeUnset;
 
-		if (!m_recording_pipeline || !m_source || !sink)
+		if (!m_recording_pipeline || !m_source || !m_sink)
 		{
 			eWarning("[eServiceMP3Record] unable to create GStreamer pipeline elements");
 			if (m_source)
 				gst_object_unref(m_source);
-			if (sink)
-				gst_object_unref(sink);
+			if (m_sink)
+				gst_object_unref(m_sink);
+			if (m_mux)
+				gst_object_unref(m_mux);
 			if (m_recording_pipeline)
 				gst_object_unref(m_recording_pipeline);
 			m_source = 0;
+			m_sink = 0;
+			m_mux = 0;
 			m_recording_pipeline = 0;
 			g_free(uri);
 			return -1;
 		}
 
 		// Restrict uridecodebin to the supported compressed media caps.
-		GstCaps *caps = gst_caps_from_string("video/mpegts;video/x-flv;video/x-matroska;video/quicktime;video/x-msvideo;video/x-ms-asf;audio/mpeg;audio/x-flac;audio/x-ac3");
+		GstCaps *caps = gst_caps_from_string("video/mpegts;video/x-flv;video/x-matroska;video/quicktime;video/x-msvideo;video/x-ms-asf;video/x-h264;video/x-h265;video/mpeg;audio/mpeg;audio/x-flac;audio/x-ac3;audio/x-dts;audio/x-opus;audio/x-ac4");
 		if (!caps)
 		{
 			gst_object_unref(m_source);
-			gst_object_unref(sink);
+			gst_object_unref(m_sink);
+			if (m_mux)
+				gst_object_unref(m_mux);
 			gst_object_unref(m_recording_pipeline);
 			m_source = 0;
+			m_sink = 0;
+			m_mux = 0;
 			m_recording_pipeline = 0;
 			g_free(uri);
 			return -1;
@@ -288,14 +309,16 @@ int eServiceMP3Record::doPrepare()
 		g_object_set(m_source, "uri", uri, "caps", caps, NULL);
 		gst_caps_unref(caps);
 		g_signal_connect(m_source, "notify::source", G_CALLBACK(handleUridecNotifySource), this);
-		g_signal_connect(m_source, "pad-added", G_CALLBACK(handlePadAdded), sink);
+		g_signal_connect(m_source, "pad-added", G_CALLBACK(handlePadAdded), this);
 		g_signal_connect(m_source, "autoplug-continue", G_CALLBACK(handleAutoPlugCont), this);
-		g_object_set(sink, "location", m_filename.c_str(), NULL);
+		g_object_set(m_sink, "location", m_filename.c_str(), NULL);
 
 		g_free(uri);
-		gst_bin_add_many(GST_BIN(m_recording_pipeline), m_source, sink, NULL);
+		gst_bin_add_many(GST_BIN(m_recording_pipeline), m_source, m_sink, NULL);
+		if (m_mux)
+			gst_bin_add(GST_BIN(m_recording_pipeline), m_mux);
 
-		GstPad *sink_pad = gst_element_get_static_pad(sink, "sink");
+		GstPad *sink_pad = gst_element_get_static_pad(m_sink, "sink");
 		if (sink_pad)
 		{
 			gst_pad_add_probe(sink_pad, GST_PAD_PROBE_TYPE_EVENT_DOWNSTREAM, appendSegmentProbe, NULL, NULL);
@@ -441,11 +464,25 @@ void eServiceMP3Record::gstBusCall(GstMessage *msg)
 						gst_object_unref(sourceElement);
 					}
 				}
+				// Some finite HTTP files do not report duration until late (or at all).
+				// Recognise common finite-media suffixes so they are not restarted forever.
+				std::string path = uri;
+				size_t query = path.find('?');
+				if (query != std::string::npos)
+					path.erase(query);
+				for (std::string::iterator it = path.begin(); it != path.end(); ++it)
+					*it = (char)g_ascii_tolower(*it);
+				bool finiteExtension =
+					path.find(".mp4") != std::string::npos || path.find(".m4v") != std::string::npos ||
+					path.find(".mkv") != std::string::npos || path.find(".mov") != std::string::npos ||
+					path.find(".avi") != std::string::npos || path.find(".mp3") != std::string::npos ||
+					path.find(".aac") != std::string::npos || path.find(".flac") != std::string::npos ||
+					path.find(".webm") != std::string::npos || path.find(".wmv") != std::string::npos;
 				gint64 duration = -1;
 				bool hasDuration = m_recording_pipeline &&
 					gst_element_query_duration(m_recording_pipeline, GST_FORMAT_TIME, &duration) &&
-					duration >= 0;
-				if (networkSource && (liveSource || !hasDuration))
+					duration > 0;
+				if (networkSource && (liveSource || (!hasDuration && !finiteExtension)))
 				{
 					eDebug("[eServiceMP3Record] live/unknown-duration network source ended; starting next segment");
 					restartRecordingFromEos();
@@ -637,29 +674,93 @@ void eServiceMP3Record::handleUridecNotifySource(GObject *object, GParamSpec *un
 	}
 }
 
+static bool isDirectRecordingCaps(const GstCaps *caps)
+{
+	if (!caps || gst_caps_is_empty(caps))
+		return false;
+	for (guint i = 0; i < gst_caps_get_size(caps); ++i)
+	{
+		const GstStructure *structure = gst_caps_get_structure(caps, i);
+		const gchar *name = gst_structure_get_name(structure);
+		if (!strcmp(name, "video/mpegts") || !strcmp(name, "video/x-flv") ||
+			!strcmp(name, "video/x-matroska") || !strcmp(name, "video/quicktime") ||
+			!strcmp(name, "video/x-msvideo") || !strcmp(name, "video/x-ms-asf") ||
+			!strcmp(name, "audio/x-flac"))
+			return true;
+	}
+	return false;
+}
+
 void eServiceMP3Record::handlePadAdded(GstElement *element, GstPad *pad, gpointer user_data)
 {
-	GstElement *sink = (GstElement*)user_data;
-	if (!sink || !pad)
+	eServiceMP3Record *_this = (eServiceMP3Record*)user_data;
+	if (!_this || !pad || !_this->m_sink || !_this->m_recording_pipeline)
 		return;
-	GstPad *filesink_pad = gst_element_get_static_pad(sink, "sink");
-	if (!filesink_pad)
-		return;
-	if (gst_pad_is_linked(filesink_pad))
-	{
-		gst_object_unref(filesink_pad);
-		return;
-	}
 
-	if (gst_pad_link(pad, filesink_pad) != GST_PAD_LINK_OK)
+	if (_this->m_recording_mode == modeDirect)
+		return;
+
+	GstCaps *caps = gst_pad_get_current_caps(pad);
+	if (!caps)
+		caps = gst_pad_query_caps(pad, NULL);
+	gchar *caps_string = caps ? gst_caps_to_string(caps) : NULL;
+	eDebug("[eServiceMP3Record] new source pad caps: %s", caps_string ? caps_string : "unknown");
+
+	if (_this->m_recording_mode == modeUnset && isDirectRecordingCaps(caps))
 	{
-		eDebug("[eServiceMP3Record] handlePadAdded cannot link uridecodebin with filesink");
+		GstPad *sink_pad = gst_element_get_static_pad(_this->m_sink, "sink");
+		if (sink_pad && gst_pad_link(pad, sink_pad) == GST_PAD_LINK_OK)
+		{
+			_this->m_recording_mode = modeDirect;
+			eDebug("[eServiceMP3Record] recording already-multiplexed stream directly");
+		}
+		else
+			eWarning("[eServiceMP3Record] cannot link container stream to filesink");
+		if (sink_pad)
+			gst_object_unref(sink_pad);
 	}
 	else
 	{
-		eDebug("[eServiceMP3Record] handlePadAdded pads linked -> recording starts");
+		if (!_this->m_mux)
+		{
+			eWarning("[eServiceMP3Record] elementary stream requires mpegtsmux, but the muxer is unavailable");
+		}
+		else
+		{
+			GstPad *mux_pad = gst_element_get_compatible_pad(_this->m_mux, pad, caps);
+			if (!mux_pad)
+			{
+				eWarning("[eServiceMP3Record] mpegtsmux does not support source pad caps %s", caps_string ? caps_string : "unknown");
+			}
+			else
+			{
+				if (_this->m_recording_mode == modeUnset &&
+					!gst_element_link(_this->m_mux, _this->m_sink))
+				{
+					eWarning("[eServiceMP3Record] cannot link mpegtsmux to filesink");
+					gst_element_release_request_pad(_this->m_mux, mux_pad);
+					gst_object_unref(mux_pad);
+				}
+				else if (gst_pad_link(pad, mux_pad) == GST_PAD_LINK_OK)
+				{
+					_this->m_recording_mode = modeMux;
+					eDebug("[eServiceMP3Record] linked elementary stream to MPEG-TS muxer");
+					gst_object_unref(mux_pad);
+				}
+				else
+				{
+					eWarning("[eServiceMP3Record] cannot link source pad to MPEG-TS muxer");
+					gst_element_release_request_pad(_this->m_mux, mux_pad);
+					gst_object_unref(mux_pad);
+				}
+			}
+		}
 	}
-	gst_object_unref(filesink_pad);
+
+	if (caps_string)
+		g_free(caps_string);
+	if (caps)
+		gst_caps_unref(caps);
 }
 
 gboolean eServiceMP3Record::handleAutoPlugCont(GstElement *bin, GstPad *pad, GstCaps *caps, gpointer user_data)
