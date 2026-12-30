@@ -97,6 +97,7 @@ eServiceMP3Record::eServiceMP3Record(const eServiceReference &ref):
 	m_error = 0;
 	m_simulate = false;
 	m_recording_pipeline = 0;
+	m_source = 0;
 	m_useragent = "Enigma2 Mediaplayer";
 	m_extra_headers = "";
 
@@ -108,21 +109,7 @@ eServiceMP3Record::eServiceMP3Record(const eServiceReference &ref):
 
 eServiceMP3Record::~eServiceMP3Record()
 {
-	if (m_recording_pipeline)
-	{
-		// disconnect sync handler callback
-		GstBus *bus = gst_pipeline_get_bus(GST_PIPELINE(m_recording_pipeline));
-		gst_bus_set_sync_handler(bus, NULL, NULL, NULL);
-		gst_object_unref(bus);
-	}
-
-	if (m_state > stateIdle)
-		stop();
-
-	if (m_recording_pipeline)
-	{
-		gst_object_unref(GST_OBJECT(m_recording_pipeline));
-	}
+	releaseRecordingPipeline();
 }
 
 RESULT eServiceMP3Record::prepare(const char *filename, time_t begTime, time_t endTime, int eit_event_id, const char *name, const char *descr, const char *tags, bool descramble, bool recordecm, int packetsize)
@@ -183,17 +170,35 @@ RESULT eServiceMP3Record::stop()
 	if (!m_simulate)
 		eDebug("[eMP3ServiceRecord] stop recording");
 	if (m_state == stateRecording)
-	{
 		gst_element_set_state(m_recording_pipeline, GST_STATE_NULL);
-		m_state = statePrepared;
-	} else if (!m_simulate)
+	else if (!m_simulate)
 		eDebug("[eMP3ServiceRecord] stop was not recording");
-	if (m_state == statePrepared)
-	{
-		m_state = stateIdle;
-	}
+
+	releaseRecordingPipeline();
+	m_state = stateIdle;
 	m_event((iRecordableService*)this, evRecordStopped);
 	return 0;
+}
+
+void eServiceMP3Record::releaseRecordingPipeline()
+{
+	if (!m_recording_pipeline)
+	{
+		m_source = 0;
+		return;
+	}
+
+	GstBus *bus = gst_pipeline_get_bus(GST_PIPELINE(m_recording_pipeline));
+	if (bus)
+	{
+		gst_bus_set_sync_handler(bus, NULL, NULL, NULL);
+		gst_object_unref(bus);
+	}
+
+	gst_element_set_state(m_recording_pipeline, GST_STATE_NULL);
+	gst_object_unref(GST_OBJECT(m_recording_pipeline));
+	m_recording_pipeline = 0;
+	m_source = 0;
 }
 
 int eServiceMP3Record::doPrepare()
@@ -229,22 +234,47 @@ int eServiceMP3Record::doPrepare()
 		eDebug("[eMP3ServiceRecord] doPrepare uri=%s", stream_uri.c_str());
 		uri = g_strdup_printf ("%s", stream_uri.c_str());
 
-		m_recording_pipeline = gst_pipeline_new ("recording-pipeline");
+		m_recording_pipeline = gst_pipeline_new("recording-pipeline");
 		m_source = gst_element_factory_make("uridecodebin", "uridec");
-		GstElement* sink = gst_element_factory_make("filesink", "fsink");
+		GstElement *sink = gst_element_factory_make("filesink", "fsink");
 
-		// set uridecodebin properties and notify
-		g_object_set(m_source, "uri", uri, NULL);
-		g_object_set(m_source, "caps", gst_caps_from_string("video/mpegts;video/x-flv;video/x-matroska;video/quicktime;video/x-msvideo;video/x-ms-asf;audio/mpeg;audio/x-flac;audio/x-ac3"), NULL);
+		if (!m_recording_pipeline || !m_source || !sink)
+		{
+			eWarning("[eServiceMP3Record] unable to create GStreamer pipeline elements");
+			if (m_source)
+				gst_object_unref(m_source);
+			if (sink)
+				gst_object_unref(sink);
+			if (m_recording_pipeline)
+				gst_object_unref(m_recording_pipeline);
+			m_source = 0;
+			m_recording_pipeline = 0;
+			g_free(uri);
+			return -1;
+		}
+
+		// Keep the source container/element caps intact; do not decode media
+		// streams before writing them to the recording file.
+		GstCaps *caps = gst_caps_from_string("video/mpegts;video/x-flv;video/x-matroska;video/quicktime;video/x-msvideo;video/x-ms-asf;audio/mpeg;audio/x-flac;audio/x-ac3");
+		if (!caps)
+		{
+			gst_object_unref(m_source);
+			gst_object_unref(sink);
+			gst_object_unref(m_recording_pipeline);
+			m_source = 0;
+			m_recording_pipeline = 0;
+			g_free(uri);
+			return -1;
+		}
+
+		g_object_set(m_source, "uri", uri, "caps", caps, NULL);
+		gst_caps_unref(caps);
 		g_signal_connect(m_source, "notify::source", G_CALLBACK(handleUridecNotifySource), this);
 		g_signal_connect(m_source, "pad-added", G_CALLBACK(handlePadAdded), sink);
 		g_signal_connect(m_source, "autoplug-continue", G_CALLBACK(handleAutoPlugCont), this);
-
-		// set sink properties
 		g_object_set(sink, "location", m_filename.c_str(), NULL);
 
 		g_free(uri);
-		if (m_recording_pipeline && m_source && sink)
 		{
 			gst_bin_add_many(GST_BIN(m_recording_pipeline), m_source, sink, NULL);
 
@@ -280,10 +310,12 @@ int eServiceMP3Record::doRecord()
 		return err;
 	}
 
-	if (gst_element_set_state(m_recording_pipeline, GST_STATE_PLAYING) == GST_STATE_CHANGE_FAILURE)
+	if (!m_recording_pipeline || gst_element_set_state(m_recording_pipeline, GST_STATE_PLAYING) == GST_STATE_CHANGE_FAILURE)
 	{
-		eDebug("[eMP3ServiceRecord] doRecord error cannot set pipeline to state_playing");
+		eWarning("[eMP3ServiceRecord] cannot set recording pipeline to PLAYING");
 		m_error = errMisconfiguration;
+		releaseRecordingPipeline();
+		m_state = stateIdle;
 		m_event((iRecordableService*)this, evRecordFailed);
 		return -1;
 	}
@@ -379,9 +411,11 @@ void eServiceMP3Record::gstBusCall(GstMessage *msg)
 	switch (GST_MESSAGE_TYPE (msg))
 	{
 		case GST_MESSAGE_EOS:
+			if (m_state != stateRecording)
+				break;
 			eDebug("[eMP3ServiceRecord] gstBusCall eos event");
-			// Stream end -> stop recording
-			//m_event((iRecordableService*)this, evGstRecordEnded);
+			// Preserve the existing reconnect/segment behaviour, but ignore
+			// delayed EOS messages after stop or pipeline teardown.
 			restartRecordingFromEos();
 			break;
 		case GST_MESSAGE_STATE_CHANGED:
@@ -401,25 +435,26 @@ void eServiceMP3Record::gstBusCall(GstMessage *msg)
 		}
 		case GST_MESSAGE_ERROR:
 		{
-			gchar *debug;
-			GError *err;
+			gchar *debug = NULL;
+			GError *err = NULL;
 			gst_message_parse_error(msg, &err, &debug);
-			g_free(debug);
-			if ( err->domain == GST_STREAM_ERROR )
+			eWarning("[eServiceMP3Record] GStreamer recording error from %s: %s%s%s",
+				sourceName ? sourceName : "unknown",
+				err ? err->message : "unknown error",
+				debug ? " (debug: " : "",
+				debug ? debug : "");
+			if (debug)
+				g_free(debug);
+			if (err)
+				g_error_free(err);
+
+			if (m_state == stateRecording)
 			{
-				if ( err->code == GST_STREAM_ERROR_CODEC_NOT_FOUND )
-				{
-					eWarning("[eServiceMP3Record] gstBusCall Gstreamer error: %s (%i) from %s", err->message, err->code, sourceName);
-				}
+				m_error = errMisconfiguration;
+				releaseRecordingPipeline();
+				m_state = stateIdle;
+				m_event((iRecordableService*)this, evRecordFailed);
 			}
-			else if ( err->domain == GST_RESOURCE_ERROR )
-			{
-				if ( err->code == GST_RESOURCE_ERROR_OPEN_READ || err->code == GST_RESOURCE_ERROR_READ )
-				{
-					stop();
-				}
-			}
-			g_error_free(err);
 			break;
 		}
 		case GST_MESSAGE_ELEMENT:
@@ -433,8 +468,9 @@ void eServiceMP3Record::gstBusCall(GstMessage *msg)
 					gst_structure_get (msgstruct, "detail", GST_TYPE_CAPS, &caps, NULL);
 					if (caps)
 					{
-						std::string codec = (const char*) gst_caps_to_string(caps);
-						eDebug("[eServiceMP3Record] gstBusCall cannot record because of incompatible codecs %s", codec.c_str());
+						gchar *codec = gst_caps_to_string(caps);
+						eDebug("[eServiceMP3Record] cannot record incompatible codecs %s", codec ? codec : "unknown");
+						g_free(codec);
 						gst_caps_unref(caps);
 					}
 				}
@@ -446,10 +482,11 @@ void eServiceMP3Record::gstBusCall(GstMessage *msg)
 						if (!strcmp(eventname, "redirect"))
 						{
 							const char *uri = gst_structure_get_string(msgstruct, "new-location");
-							eDebug("[eServiceMP3Record] gstBusCall redirect to %s", uri);
-							gst_element_set_state (m_recording_pipeline, GST_STATE_NULL);
-							g_object_set(G_OBJECT (m_source), "uri", uri, NULL);
-							gst_element_set_state (m_recording_pipeline, GST_STATE_PLAYING);
+							if (uri && m_recording_pipeline && m_source && m_state == stateRecording)
+							{
+								eDebug("[eServiceMP3Record] redirecting recording source to %s", uri);
+								g_object_set(G_OBJECT(m_source), "uri", uri, NULL);
+							}
 						}
 					}
 				}
@@ -544,6 +581,7 @@ void eServiceMP3Record::handleUridecNotifySource(GObject *object, GParamSpec *un
 					g_value_init(&header, G_TYPE_STRING);
 					g_value_set_string(&header, value.c_str());
 					gst_structure_set_value(extras, name.c_str(), &header);
+					g_value_unset(&header);
 				}
 				else
 				{
@@ -563,8 +601,12 @@ void eServiceMP3Record::handleUridecNotifySource(GObject *object, GParamSpec *un
 
 void eServiceMP3Record::handlePadAdded(GstElement *element, GstPad *pad, gpointer user_data)
 {
-	GstElement *sink= (GstElement*)user_data;
+	GstElement *sink = (GstElement*)user_data;
+	if (!sink || !pad)
+		return;
 	GstPad *filesink_pad = gst_element_get_static_pad(sink, "sink");
+	if (!filesink_pad)
+		return;
 	if (gst_pad_is_linked(filesink_pad))
 	{
 		gst_object_unref(filesink_pad);
@@ -584,7 +626,9 @@ void eServiceMP3Record::handlePadAdded(GstElement *element, GstPad *pad, gpointe
 
 gboolean eServiceMP3Record::handleAutoPlugCont(GstElement *bin, GstPad *pad, GstCaps *caps, gpointer user_data)
 {
-	eDebug("[eMP3ServiceRecord] handleAutoPlugCont found caps %s", gst_caps_to_string(caps));
+	gchar *caps_string = gst_caps_to_string(caps);
+	eDebug("[eMP3ServiceRecord] handleAutoPlugCont found caps %s", caps_string ? caps_string : "unknown");
+	g_free(caps_string);
 	return true;
 }
 
