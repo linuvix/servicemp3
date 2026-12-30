@@ -253,8 +253,7 @@ int eServiceMP3Record::doPrepare()
 			return -1;
 		}
 
-		// Keep the source container/element caps intact; do not decode media
-		// streams before writing them to the recording file.
+		// Restrict uridecodebin to the supported compressed media caps.
 		GstCaps *caps = gst_caps_from_string("video/mpegts;video/x-flv;video/x-matroska;video/quicktime;video/x-msvideo;video/x-ms-asf;audio/mpeg;audio/x-flac;audio/x-ac3");
 		if (!caps)
 		{
