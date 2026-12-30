@@ -456,8 +456,8 @@ void eServiceMP3Record::gstBusCall(GstMessage *msg)
 			eDebug("[eServiceMP3Record] gstBusCall eos event");
 			{
 				// EOS is normal completion for files and finite network media.
-				// Only roll to another segment for a network source that is live
-				// or whose duration cannot be determined.
+				// Restart only when a network stream has no usable duration;
+				// an explicitly live source overrides a finite-looking suffix.
 				std::string uri = m_ref.path;
 				size_t fragment = uri.find('#');
 				if (fragment != std::string::npos)
@@ -498,7 +498,7 @@ void eServiceMP3Record::gstBusCall(GstMessage *msg)
 				bool hasDuration = m_recording_pipeline &&
 					gst_element_query_duration(m_recording_pipeline, GST_FORMAT_TIME, &duration) &&
 					duration > 0;
-				if (networkSource && (liveSource || (!hasDuration && !finiteExtension)))
+				if (networkSource && !hasDuration && (!finiteExtension || liveSource))
 				{
 					eDebug("[eServiceMP3Record] live/unknown-duration network source ended; starting next segment");
 					restartRecordingFromEos();
