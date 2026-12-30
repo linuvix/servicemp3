@@ -289,8 +289,24 @@ int eServiceMP3Record::doPrepare()
 			return -1;
 		}
 
-		// Restrict uridecodebin to the supported compressed media caps.
-		GstCaps *caps = gst_caps_from_string("video/mpegts;video/x-flv;video/x-matroska;video/quicktime;video/x-msvideo;video/x-ms-asf;video/x-h264,stream-format=(string)byte-stream;video/x-h265,stream-format=(string)byte-stream;video/x-av1,stream-format=(string)obu-stream;video/x-vp9;video/mpeg,parsed=(boolean)true,mpegversion=(int){1,2,4},systemstream=(boolean)false;audio/mpeg,mpegversion=(int)1,parsed=(boolean)true;audio/mpeg,mpegversion=(int){2,4},framed=(boolean)true,stream-format=(string){adts,raw};audio/x-flac;audio/x-ac3,framed=(boolean)true;audio/x-dts,framed=(boolean)true;audio/x-opus;audio/x-ac4,stream-format=(string)syncframe;subpicture/x-dvb");
+		// Restrict uridecodebin to supported compressed/container caps.
+		// HLS can also carry fragmented MP4 segments. Do not stop at the
+		// QuickTime container for playlists: expose their elementary tracks
+		// so they can be remultiplexed into the requested .ts recording.
+		std::string supportedCaps = "video/mpegts;video/x-flv;video/x-matroska;video/quicktime;video/x-msvideo;video/x-ms-asf;video/x-h264,stream-format=(string)byte-stream;video/x-h265,stream-format=(string)byte-stream;video/x-av1,stream-format=(string)obu-stream;video/x-vp9;video/mpeg,parsed=(boolean)true,mpegversion=(int){1,2,4},systemstream=(boolean)false;audio/mpeg,mpegversion=(int)1,parsed=(boolean)true;audio/mpeg,mpegversion=(int){2,4},framed=(boolean)true,stream-format=(string){adts,raw};audio/x-flac;audio/x-ac3,framed=(boolean)true;audio/x-dts,framed=(boolean)true;audio/x-opus;audio/x-ac4,stream-format=(string)syncframe;subpicture/x-dvb";
+		std::string playlistPath = stream_uri;
+		size_t queryPos = playlistPath.find('?');
+		if (queryPos != std::string::npos)
+			playlistPath.erase(queryPos);
+		bool isHlsPlaylist = playlistPath.size() >= 5 &&
+			g_ascii_strcasecmp(playlistPath.substr(playlistPath.size() - 5).c_str(), ".m3u8") == 0;
+		if (isHlsPlaylist)
+		{
+			size_t quicktimeCaps = supportedCaps.find("video/quicktime;");
+			if (quicktimeCaps != std::string::npos)
+				supportedCaps.erase(quicktimeCaps, std::string("video/quicktime;").length());
+		}
+		GstCaps *caps = gst_caps_from_string(supportedCaps.c_str());
 		if (!caps)
 		{
 			gst_object_unref(m_source);
