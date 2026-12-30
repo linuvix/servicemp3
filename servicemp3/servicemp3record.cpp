@@ -143,8 +143,14 @@ RESULT eServiceMP3Record::prepare(const char *filename, time_t begTime, time_t e
 				std::string fname = recordingBaseName(m_filename);
 				fname += ".eit";
 				eEPGCache::getInstance()->saveEventToFile(fname.c_str(), m_ref, eit_event_id, begTime, endTime);
+				m_state = statePrepared;
 			}
-			m_state = statePrepared;
+			else
+			{
+				// doPrepare() has already allocated the pipeline; do not leave
+				// it behind if metadata creation fails.
+				releaseRecordingPipeline();
+			}
 		}
 		return ret;
 	}
@@ -284,8 +290,11 @@ int eServiceMP3Record::doPrepare()
 		}
 
 		GstBus *bus = gst_pipeline_get_bus(GST_PIPELINE(m_recording_pipeline));
-		gst_bus_set_sync_handler(bus, gstBusSyncHandler, this, NULL);
-		gst_object_unref(bus);
+		if (bus)
+		{
+			gst_bus_set_sync_handler(bus, gstBusSyncHandler, this, NULL);
+			gst_object_unref(bus);
+		}
 	}
 	return 0;
 }
