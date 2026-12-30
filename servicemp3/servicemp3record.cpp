@@ -401,10 +401,48 @@ void eServiceMP3Record::gstBusCall(GstMessage *msg)
 		case GST_MESSAGE_EOS:
 			if (m_state != stateRecording)
 				break;
-			eDebug("[eMP3ServiceRecord] gstBusCall eos event");
-			// Preserve the existing reconnect/segment behaviour, but ignore
-			// delayed EOS messages after stop or pipeline teardown.
-			restartRecordingFromEos();
+			eDebug("[eServiceMP3Record] gstBusCall eos event");
+			{
+				// EOS is normal completion for files and finite network media.
+				// Only roll to another segment for a network source that is live
+				// or whose duration cannot be determined.
+				std::string uri = m_ref.path;
+				size_t fragment = uri.find('#');
+				if (fragment != std::string::npos)
+					uri.erase(fragment);
+				bool networkSource =
+					g_ascii_strncasecmp(uri.c_str(), "http://", 7) == 0 ||
+					g_ascii_strncasecmp(uri.c_str(), "https://", 8) == 0 ||
+					g_ascii_strncasecmp(uri.c_str(), "rtsp://", 7) == 0 ||
+					g_ascii_strncasecmp(uri.c_str(), "rtsps://", 8) == 0;
+				bool liveSource = false;
+				if (m_source)
+				{
+					GstElement *sourceElement = NULL;
+					g_object_get(G_OBJECT(m_source), "source", &sourceElement, NULL);
+					if (sourceElement)
+					{
+						GParamSpec *liveProperty = g_object_class_find_property(G_OBJECT_GET_CLASS(sourceElement), "is-live");
+						if (liveProperty && G_IS_PARAM_SPEC_BOOLEAN(liveProperty))
+							g_object_get(G_OBJECT(sourceElement), "is-live", &liveSource, NULL);
+						gst_object_unref(sourceElement);
+					}
+				}
+				gint64 duration = -1;
+				bool hasDuration = m_recording_pipeline &&
+					gst_element_query_duration(m_recording_pipeline, GST_FORMAT_TIME, &duration) &&
+					duration >= 0;
+				if (networkSource && (liveSource || !hasDuration))
+				{
+					eDebug("[eServiceMP3Record] live/unknown-duration network source ended; starting next segment");
+					restartRecordingFromEos();
+				}
+				else
+				{
+					eDebug("[eServiceMP3Record] finite source reached EOS; finishing recording");
+					stop();
+				}
+			}
 			break;
 		case GST_MESSAGE_STATE_CHANGED:
 		{
