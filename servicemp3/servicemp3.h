@@ -330,7 +330,7 @@ private:
 	/* PiP: video-only playback on a secondary hardware decoder (see setTarget()) */
 	int m_pip_decoder;
 	bool m_pip_applied;
-	void applyPipTarget();
+	bool applyPipTarget();
 	bool m_use_prefillbuffer;
 	bool m_paused;
 	bool m_seek_paused;
