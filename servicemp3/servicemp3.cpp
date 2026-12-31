@@ -847,13 +847,24 @@ eServiceMP3::eServiceMP3(eServiceReference ref):
 
 eServiceMP3::~eServiceMP3()
 {
-	// disconnect subtitle callback
-	GstElement *subsink = gst_bin_get_by_name(GST_BIN(m_gst_playbin), "subtitle_sink");
+	// Stop timers before tearing down objects whose callbacks target this service.
+	if (m_nownext_timer)
+		m_nownext_timer->stop();
+	if (m_subtitle_sync_timer)
+		m_subtitle_sync_timer->stop();
+	if (m_dvb_subtitle_sync_timer)
+		m_dvb_subtitle_sync_timer->stop();
 
-	if (subsink)
+	// disconnect subtitle callback (the playbin may have failed to create).
+	if (m_gst_playbin)
 	{
-		g_signal_handler_disconnect (subsink, m_subs_to_pull_handler_id);
-		gst_object_unref(subsink);
+		GstElement *subsink = gst_bin_get_by_name(GST_BIN(m_gst_playbin), "subtitle_sink");
+		if (subsink)
+		{
+			if (m_subs_to_pull_handler_id)
+				g_signal_handler_disconnect(subsink, m_subs_to_pull_handler_id);
+			gst_object_unref(subsink);
+		}
 	}
 
 	if (m_subtitle_widget) m_subtitle_widget->destroy();
