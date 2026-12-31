@@ -551,8 +551,13 @@ void eServiceMP3Record::gstBusCall(GstMessage *msg)
 					duration > 0;
 				gboolean seekable = FALSE;
 				gint64 seekStart = 0, seekEnd = -1;
-				bool hasSeekingInfo = m_recording_pipeline &&
-					gst_element_query_seeking(m_recording_pipeline, GST_FORMAT_TIME, &seekable, &seekStart, &seekEnd);
+				GstQuery *seekingQuery = gst_query_new_seeking(GST_FORMAT_TIME);
+				bool hasSeekingInfo = m_recording_pipeline && seekingQuery &&
+					gst_element_query(m_recording_pipeline, seekingQuery);
+				if (hasSeekingInfo)
+					gst_query_parse_seeking(seekingQuery, NULL, &seekable, &seekStart, &seekEnd);
+				if (seekingQuery)
+					gst_query_unref(seekingQuery);
 				bool finiteSource = hasDuration || (hasSeekingInfo && seekable) || finiteExtension;
 				if (networkSource && (liveSource || !finiteSource))
 				{
@@ -577,7 +582,6 @@ void eServiceMP3Record::gstBusCall(GstMessage *msg)
 			if(old_state == new_state)
 				break;
 
-			GstStateChange transition = (GstStateChange)GST_STATE_TRANSITION(old_state, new_state);
 			eDebug("[eMP3ServiceRecord] gstBusCall state transition %s -> %s", gst_element_state_get_name(old_state), gst_element_state_get_name(new_state));
 			break;
 		}
