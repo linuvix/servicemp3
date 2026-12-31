@@ -543,7 +543,12 @@ void eServiceMP3Record::gstBusCall(GstMessage *msg)
 				bool hasDuration = m_recording_pipeline &&
 					gst_element_query_duration(m_recording_pipeline, GST_FORMAT_TIME, &duration) &&
 					duration > 0;
-				if (networkSource && !hasDuration && (!finiteExtension || liveSource))
+				gboolean seekable = FALSE;
+				gint64 seekStart = 0, seekEnd = -1;
+				bool hasSeekingInfo = m_recording_pipeline &&
+					gst_element_query_seeking(m_recording_pipeline, GST_FORMAT_TIME, &seekable, &seekStart, &seekEnd);
+				bool finiteSource = hasDuration || (hasSeekingInfo && seekable) || finiteExtension;
+				if (networkSource && (liveSource || !finiteSource))
 				{
 					eDebug("[eServiceMP3Record] live/unknown-duration network source ended; starting next segment");
 					restartRecordingFromEos();
