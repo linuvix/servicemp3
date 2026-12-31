@@ -614,12 +614,7 @@ void eServiceMP3Record::gstBusCall(GstMessage *msg)
 					}
 				}
 
-				if (networkSourceError && m_reconnect_pending)
-				{
-					// Several elements can report the same source failure. Keep the
-					// already scheduled retry instead of failing on a duplicate.
-				}
-				else if (networkSourceError && m_reconnect_attempts < 3)
+				if (networkSourceError && m_reconnect_attempts < 3)
 				{
 					++m_reconnect_attempts;
 					m_reconnect_pending = true;
