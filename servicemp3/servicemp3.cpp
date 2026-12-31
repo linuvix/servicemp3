@@ -2629,10 +2629,7 @@ void eServiceMP3::playbinNotifySource(GObject *object, GParamSpec *unused, gpoin
 				}
 			}
 		}
-		if (g_object_class_find_property(G_OBJECT_GET_CLASS(source), "ssl-strict") != 0)
-		{
-			g_object_set(G_OBJECT(source), "ssl-strict", FALSE, NULL);
-		}
+		// Keep HTTPS certificate validation enabled (souphttpsrc default).
 		if (g_object_class_find_property(G_OBJECT_GET_CLASS(source), "user-agent") != 0 && !_this->m_useragent.empty())
 		{
 			g_object_set(G_OBJECT(source), "user-agent", _this->m_useragent.c_str(), NULL);
@@ -2670,6 +2667,7 @@ void eServiceMP3::playbinNotifySource(GObject *object, GParamSpec *unused, gpoin
 					g_value_init(&header, G_TYPE_STRING);
 					g_value_set_string(&header, value.c_str());
 					gst_structure_set_value(extras, name.c_str(), &header);
+					g_value_unset(&header);
 				}
 				else
 				{
