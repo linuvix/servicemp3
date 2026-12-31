@@ -521,6 +521,7 @@ eServiceMP3::eServiceMP3(eServiceReference ref):
 	m_decoder_time_valid_state = 0;
 	m_errorInfo.missing_codec = "";
 	audioSink = videoSink = NULL;
+	m_subs_to_pull_handler_id = 0;
 	m_decoder = NULL;
 
 	std::string sref = ref.toString();
