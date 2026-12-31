@@ -730,7 +730,11 @@ void eServiceMP3Record::handlePadAdded(GstElement *element, GstPad *pad, gpointe
 			eDebug("[eServiceMP3Record] recording already-multiplexed stream directly");
 		}
 		else
+		{
 			eWarning("[eServiceMP3Record] cannot link container stream to filesink");
+			GST_ELEMENT_ERROR(element, STREAM, FORMAT,
+				("Unsupported recording container"), ("Could not link source pad to filesink"));
+		}
 		if (sink_pad)
 			gst_object_unref(sink_pad);
 	}
@@ -739,6 +743,8 @@ void eServiceMP3Record::handlePadAdded(GstElement *element, GstPad *pad, gpointe
 		if (!_this->m_mux)
 		{
 			eWarning("[eServiceMP3Record] elementary stream requires mpegtsmux, but the muxer is unavailable");
+			GST_ELEMENT_ERROR(element, STREAM, MUX,
+				("Unsupported recording stream"), ("mpegtsmux is unavailable for caps %s", caps_string ? caps_string : "unknown"));
 		}
 		else
 		{
@@ -746,6 +752,8 @@ void eServiceMP3Record::handlePadAdded(GstElement *element, GstPad *pad, gpointe
 			if (!mux_pad)
 			{
 				eWarning("[eServiceMP3Record] mpegtsmux does not support source pad caps %s", caps_string ? caps_string : "unknown");
+				GST_ELEMENT_ERROR(element, STREAM, MUX,
+					("Unsupported recording stream"), ("mpegtsmux has no compatible sink pad for caps %s", caps_string ? caps_string : "unknown"));
 			}
 			else
 			{
@@ -753,6 +761,8 @@ void eServiceMP3Record::handlePadAdded(GstElement *element, GstPad *pad, gpointe
 					!gst_element_link(_this->m_mux, _this->m_sink))
 				{
 					eWarning("[eServiceMP3Record] cannot link mpegtsmux to filesink");
+					GST_ELEMENT_ERROR(element, STREAM, MUX,
+						("Recording muxer could not be linked"), ("Cannot link mpegtsmux to filesink"));
 					gst_element_release_request_pad(_this->m_mux, mux_pad);
 					gst_object_unref(mux_pad);
 				}
@@ -765,6 +775,8 @@ void eServiceMP3Record::handlePadAdded(GstElement *element, GstPad *pad, gpointe
 				else
 				{
 					eWarning("[eServiceMP3Record] cannot link source pad to MPEG-TS muxer");
+					GST_ELEMENT_ERROR(element, STREAM, MUX,
+						("Recording stream could not be linked"), ("Cannot link source pad to mpegtsmux"));
 					gst_element_release_request_pad(_this->m_mux, mux_pad);
 					gst_object_unref(mux_pad);
 				}
