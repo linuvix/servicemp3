@@ -586,7 +586,7 @@ void eServiceMP3Record::gstBusCall(GstMessage *msg)
 			if (err)
 				g_error_free(err);
 
-			if (m_state == stateRecording)
+			if (m_state == stateRecording && !m_reconnect_pending)
 			{
 				// Retry only errors raised by a network source element. Decoder,
 				// demuxer and muxer errors are configuration/content failures and
@@ -627,6 +627,9 @@ void eServiceMP3Record::gstBusCall(GstMessage *msg)
 					eWarning("[eServiceMP3Record] transient network source error; retry %u/3 in %d seconds",
 						m_reconnect_attempts, retryDelay);
 					m_reconnect_timer->startLongTimer(retryDelay);
+					// Stop the failed pipeline during backoff; the timer will
+					// tear it down fully and create the next recording segment.
+					gst_element_set_state(m_recording_pipeline, GST_STATE_NULL);
 				}
 				else
 				{
