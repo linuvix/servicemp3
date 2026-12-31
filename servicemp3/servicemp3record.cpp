@@ -191,6 +191,9 @@ RESULT eServiceMP3Record::stop()
 
 void eServiceMP3Record::releaseRecordingPipeline()
 {
+	if (m_reconnect_timer)
+		m_reconnect_timer->stop();
+	m_reconnect_pending = false;
 	if (!m_recording_pipeline)
 	{
 		m_source = 0;
@@ -611,7 +614,12 @@ void eServiceMP3Record::gstBusCall(GstMessage *msg)
 					}
 				}
 
-				if (networkSourceError && m_reconnect_attempts < 3 && !m_reconnect_pending)
+				if (networkSourceError && m_reconnect_pending)
+				{
+					// Several elements can report the same source failure. Keep the
+					// already scheduled retry instead of failing on a duplicate.
+				}
+				else if (networkSourceError && m_reconnect_attempts < 3)
 				{
 					++m_reconnect_attempts;
 					m_reconnect_pending = true;
