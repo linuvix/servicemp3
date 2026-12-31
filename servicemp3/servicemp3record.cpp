@@ -216,7 +216,13 @@ void eServiceMP3Record::releaseRecordingPipeline()
 		gst_object_unref(bus);
 	}
 
-	gst_element_set_state(m_recording_pipeline, GST_STATE_NULL);
+	GstStateChangeReturn stateChange = gst_element_set_state(m_recording_pipeline, GST_STATE_NULL);
+	if (stateChange == GST_STATE_CHANGE_ASYNC)
+	{
+		stateChange = gst_element_get_state(m_recording_pipeline, NULL, NULL, 5 * GST_SECOND);
+		if (stateChange == GST_STATE_CHANGE_ASYNC)
+			eWarning("[eServiceMP3Record] timed out waiting for recording pipeline to stop");
+	}
 	gst_object_unref(GST_OBJECT(m_recording_pipeline));
 	m_recording_pipeline = 0;
 	m_source = 0;
