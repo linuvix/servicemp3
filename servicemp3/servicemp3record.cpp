@@ -453,6 +453,15 @@ void eServiceMP3Record::gstBusCall(GstMessage *msg)
 			if (m_state != stateRecording)
 				break;
 			eDebug("[eServiceMP3Record] gstBusCall eos event");
+			if (m_recording_mode == modeUnset)
+			{
+				eWarning("[eServiceMP3Record] source reached EOS without a supported recording stream");
+				m_error = errMisconfiguration;
+				releaseRecordingPipeline();
+				m_state = stateIdle;
+				m_event((iRecordableService*)this, evRecordFailed);
+				break;
+			}
 			{
 				// EOS is normal completion for files and finite network media.
 				// Restart only when a network stream has no usable duration;
@@ -487,12 +496,16 @@ void eServiceMP3Record::gstBusCall(GstMessage *msg)
 					path.erase(query);
 				for (std::string::iterator it = path.begin(); it != path.end(); ++it)
 					*it = (char)g_ascii_tolower(*it);
+				const size_t slash = path.find_last_of("/");
+				const size_t dot = path.find_last_of(".");
+				const std::string extension = dot != std::string::npos &&
+					(slash == std::string::npos || dot > slash) ? path.substr(dot) : "";
 				bool finiteExtension =
-					path.find(".mp4") != std::string::npos || path.find(".m4v") != std::string::npos ||
-					path.find(".mkv") != std::string::npos || path.find(".mov") != std::string::npos ||
-					path.find(".avi") != std::string::npos || path.find(".mp3") != std::string::npos ||
-					path.find(".aac") != std::string::npos || path.find(".flac") != std::string::npos ||
-					path.find(".webm") != std::string::npos || path.find(".wmv") != std::string::npos;
+					extension == ".mp4" || extension == ".m4v" || extension == ".mkv" ||
+					extension == ".mov" || extension == ".avi" || extension == ".mp3" ||
+					extension == ".aac" || extension == ".flac" || extension == ".webm" ||
+					extension == ".wmv" || extension == ".wav" || extension == ".ogg" ||
+					extension == ".m4a" || extension == ".mpg" || extension == ".mpeg";
 				gint64 duration = -1;
 				bool hasDuration = m_recording_pipeline &&
 					gst_element_query_duration(m_recording_pipeline, GST_FORMAT_TIME, &duration) &&
