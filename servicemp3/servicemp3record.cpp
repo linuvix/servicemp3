@@ -497,8 +497,8 @@ void eServiceMP3Record::gstBusCall(GstMessage *msg)
 			}
 			{
 				// EOS is normal completion for files and finite network media.
-				// Restart only when a network stream has no usable duration;
-				// an explicitly live source overrides a finite-looking suffix.
+				// Restart network streams only when they are live or cannot be
+				// identified as finite by duration, seeking support or file suffix.
 				std::string uri = m_ref.path;
 				size_t fragment = uri.find('#');
 				if (fragment != std::string::npos)
