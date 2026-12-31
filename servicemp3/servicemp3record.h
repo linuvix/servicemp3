@@ -2,6 +2,7 @@
 #define __servicemp3record_h
 
 #include <lib/service/iservice.h>
+#include <lib/base/ebase.h>
 #include <servicemp3.h>
 #include <lib/dvb/idvb.h>
 #include <gst/gst.h>
@@ -39,6 +40,9 @@ private:
 	unsigned long long m_segment_number;
 	eServiceReference m_ref;
 	ePtr<eConnection> m_con_record_event;
+	ePtr<eTimer> m_reconnect_timer;
+	unsigned int m_reconnect_attempts;
+	bool m_reconnect_pending;
 	std::string m_useragent;
 	std::string m_extra_headers;
 	eFixedMessagePump<ePtr<GstMessageContainer> > m_pump;
@@ -53,6 +57,7 @@ private:
 	void sourceTimeout();
 	void releaseRecordingPipeline();
 	void restartRecordingFromEos();
+	void reconnectRecording();
 	void gstBusCall(GstMessage *msg);
 	void handleMessage(GstMessage *msg);
 	static GstBusSyncReply gstBusSyncHandler(GstBus *bus, GstMessage *message, gpointer user_data);
