@@ -85,6 +85,10 @@ eServiceMP3Record::eServiceMP3Record(const eServiceReference &ref):
 	m_mux = 0;
 	m_sink = 0;
 	m_recording_mode = modeUnset;
+	m_reconnect_attempts = 0;
+	m_reconnect_pending = false;
+	m_reconnect_timer = eTimer::create(eApp);
+	CONNECT(m_reconnect_timer->timeout, eServiceMP3Record::reconnectRecording);
 	m_useragent = "Enigma2 Mediaplayer";
 	m_extra_headers = "";
 
@@ -96,6 +100,9 @@ eServiceMP3Record::eServiceMP3Record(const eServiceReference &ref):
 
 eServiceMP3Record::~eServiceMP3Record()
 {
+	if (m_reconnect_timer)
+		m_reconnect_timer->stop();
+	m_reconnect_pending = false;
 	releaseRecordingPipeline();
 }
 
@@ -105,6 +112,10 @@ RESULT eServiceMP3Record::prepare(const char *filename, time_t begTime, time_t e
 	m_filename = filename;
 	m_original_filename = m_filename;
 	m_segment_number = 0;
+	m_reconnect_attempts = 0;
+	m_reconnect_pending = false;
+	if (m_reconnect_timer)
+		m_reconnect_timer->stop();
 
 	if (m_state == stateIdle)
 	{
@@ -162,6 +173,9 @@ RESULT eServiceMP3Record::start(bool simulate)
 
 RESULT eServiceMP3Record::stop()
 {
+	if (m_reconnect_timer)
+		m_reconnect_timer->stop();
+	m_reconnect_pending = false;
 	if (!m_simulate)
 		eDebug("[eMP3ServiceRecord] stop recording");
 	if (m_state == stateRecording)
@@ -185,6 +199,12 @@ void eServiceMP3Record::releaseRecordingPipeline()
 		m_recording_mode = modeUnset;
 		return;
 	}
+
+	// Detach callbacks carrying this before the pipeline is stopped or
+	// destroyed. Queued bus messages are separately rejected by pipeline
+	// ancestry in gstBusCall().
+	if (m_source)
+		g_signal_handlers_disconnect_by_data(m_source, this);
 
 	GstBus *bus = gst_pipeline_get_bus(GST_PIPELINE(m_recording_pipeline));
 	if (bus)
@@ -427,6 +447,16 @@ void eServiceMP3Record::restartRecordingFromEos()
 	eDebug("[eMP3ServiceRecordMod] ~restartRecordingFromEos");
 }
 
+void eServiceMP3Record::reconnectRecording()
+{
+	m_reconnect_pending = false;
+	if (m_state != stateRecording)
+		return;
+
+	eWarning("[eServiceMP3Record] retrying network source (attempt %u)", m_reconnect_attempts);
+	restartRecordingFromEos();
+}
+
 void eServiceMP3Record::gstBusCall(GstMessage *msg)
 {
 	if (!msg)
@@ -555,10 +585,48 @@ void eServiceMP3Record::gstBusCall(GstMessage *msg)
 
 			if (m_state == stateRecording)
 			{
-				m_error = errMisconfiguration;
-				releaseRecordingPipeline();
-				m_state = stateIdle;
-				m_event((iRecordableService*)this, evRecordFailed);
+				// Retry only errors raised by a network source element. Decoder,
+				// demuxer and muxer errors are configuration/content failures and
+				// must not be hidden by repeatedly restarting the pipeline.
+				std::string uri = m_ref.path;
+				const size_t fragment = uri.find('#');
+				if (fragment != std::string::npos)
+					uri.erase(fragment);
+				const bool networkUri =
+					g_ascii_strncasecmp(uri.c_str(), "http://", 7) == 0 ||
+					g_ascii_strncasecmp(uri.c_str(), "https://", 8) == 0 ||
+					g_ascii_strncasecmp(uri.c_str(), "rtsp://", 7) == 0 ||
+					g_ascii_strncasecmp(uri.c_str(), "rtsps://", 8) == 0;
+				bool networkSourceError = false;
+				if (networkUri && m_source && source != GST_OBJECT(m_source) &&
+					gst_object_has_as_ancestor(source, GST_OBJECT(m_source)) && GST_IS_ELEMENT(source))
+				{
+					GstElementFactory *factory = gst_element_get_factory(GST_ELEMENT(source));
+					if (factory)
+					{
+						const gchar *factoryName = gst_plugin_feature_get_name(GST_PLUGIN_FEATURE(factory));
+						const size_t nameLength = factoryName ? strlen(factoryName) : 0;
+						networkSourceError = nameLength >= 3 &&
+							!strcmp(factoryName + nameLength - 3, "src");
+					}
+				}
+
+				if (networkSourceError && m_reconnect_attempts < 3 && !m_reconnect_pending)
+				{
+					++m_reconnect_attempts;
+					m_reconnect_pending = true;
+					const int retryDelay = 2 << (m_reconnect_attempts - 1);
+					eWarning("[eServiceMP3Record] transient network source error; retry %u/3 in %d seconds",
+						m_reconnect_attempts, retryDelay);
+					m_reconnect_timer->startLongTimer(retryDelay);
+				}
+				else
+				{
+					m_error = errMisconfiguration;
+					releaseRecordingPipeline();
+					m_state = stateIdle;
+					m_event((iRecordableService*)this, evRecordFailed);
+				}
 			}
 			break;
 		}
@@ -629,6 +697,8 @@ void eServiceMP3Record::handleUridecNotifySource(GObject *object, GParamSpec *un
 {
 	GstElement *source = NULL;
 	eServiceMP3Record *_this = (eServiceMP3Record*)user_data;
+	if (!_this || !object)
+		return;
 	g_object_get(object, "source", &source, NULL);
 	if (source)
 	{
