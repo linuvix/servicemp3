@@ -985,7 +985,8 @@ RESULT eServiceMP3::connectEvent(const sigc::slot<void(iPlayableService*,int)> &
  */
 RESULT eServiceMP3::setTarget(int target, bool noaudio)
 {
-	if (target != 1 || !m_gst_playbin || m_state != stIdle)
+	/* PiP must not claim the main service's audio decoder. */
+	if (target != 1 || !noaudio || !m_gst_playbin || m_state != stIdle)
 		return -1;
 	GstElementFactory *factory = gst_element_factory_find("dvbvideosink");
 	if (!factory)
@@ -1005,34 +1006,48 @@ RESULT eServiceMP3::setTarget(int target, bool noaudio)
 	return 0;
 }
 
-void eServiceMP3::applyPipTarget()
+bool eServiceMP3::applyPipTarget()
 {
 	if (m_pip_decoder < 0 || m_pip_applied || !m_gst_playbin)
-		return;
-	m_pip_applied = true;
+		return m_pip_applied;
+
+	/* Do not mark PiP active until the required video sink exists. */
+	GstElement *vsink = gst_element_factory_make("dvbvideosink", "pip_videosink");
+	if (!vsink)
+	{
+		eDebug("[eServiceMP3] PiP: unable to create dvbvideosink");
+		return false;
+	}
+
+	GObjectClass *sink_class = G_OBJECT_GET_CLASS(vsink);
+	g_object_set(G_OBJECT(vsink), "decoder", (guint)m_pip_decoder, NULL);
+	/* These properties are optional across dvbvideosink implementations. */
+	if (g_object_class_find_property(sink_class, "e2-sync"))
+		g_object_set(G_OBJECT(vsink), "e2-sync", FALSE, NULL);
+	if (g_object_class_find_property(sink_class, "e2-async"))
+		g_object_set(G_OBJECT(vsink), "e2-async", FALSE, NULL);
+
+	g_object_set(G_OBJECT(m_gst_playbin), "video-sink", vsink, NULL);
+	gst_object_unref(vsink);
+
+	/* AUDIO/TEXT must be disabled before the pipeline starts. The explicit
+	 * fakesink is an additional guard against opening the shared audio device. */
 	guint flags = 0;
 	g_object_get(G_OBJECT(m_gst_playbin), "flags", &flags, NULL);
 	flags &= ~(GST_PLAY_FLAG_AUDIO | GST_PLAY_FLAG_TEXT);
 	g_object_set(G_OBJECT(m_gst_playbin), "flags", flags, NULL);
-	GstElement *vsink = gst_element_factory_make("dvbvideosink", "pip_videosink");
-	if (vsink)
-	{
-		/* free-running: no clock sync or preroll on the PiP sink, so it can't
-		 * influence the main service's timing. "sync"/"async" are ignored by
-		 * the sink, the e2- variants are the real switches. */
-		g_object_set(G_OBJECT(vsink), "decoder", (guint)m_pip_decoder, "e2-sync", FALSE, "e2-async", FALSE, NULL);
-		g_object_set(G_OBJECT(m_gst_playbin), "video-sink", vsink, NULL);
-	}
-	/* Belt and braces: with GST_PLAY_FLAG_AUDIO cleared playbin should never build
-	 * an audio chain, but if it ever did it would autoplug dvbaudiosink and open
-	 * the audio decoder, taking it from the main service. Hand it a fakesink. */
+
 	GstElement *asink = gst_element_factory_make("fakesink", "pip_audiosink");
 	if (asink)
 	{
 		g_object_set(G_OBJECT(asink), "sync", FALSE, "async", FALSE, NULL);
 		g_object_set(G_OBJECT(m_gst_playbin), "audio-sink", asink, NULL);
+		gst_object_unref(asink);
 	}
+
+	m_pip_applied = true;
 	eDebug("[eServiceMP3] PiP: video-only on decoder %d", m_pip_decoder);
+	return true;
 }
 
 RESULT eServiceMP3::start()
@@ -1041,7 +1056,8 @@ RESULT eServiceMP3::start()
 
 	if (m_gst_playbin)
 	{
-		applyPipTarget();
+		if (m_pip_decoder >= 0 && !applyPipTarget())
+			return -1;
 
 		eDebug("[eServiceMP3] starting pipeline");
 		GstStateChangeReturn ret;
@@ -2061,7 +2077,7 @@ void eServiceMP3::gstBusCall(GstMessage *msg)
 				case GST_STATE_CHANGE_PAUSED_TO_PLAYING:
 				{
 					m_paused = false;
-					if (m_currentAudioStream < 0)
+					if (m_pip_decoder < 0 && m_currentAudioStream < 0)
 					{
 						unsigned int autoaudio = 0;
 						int autoaudio_level = 5;
@@ -2102,7 +2118,7 @@ void eServiceMP3::gstBusCall(GstMessage *msg)
 						if (autoaudio)
 							selectTrack(autoaudio);
 					}
-					else
+					else if (m_pip_decoder < 0)
 					{
 						selectTrack(m_currentAudioStream);
 					}
